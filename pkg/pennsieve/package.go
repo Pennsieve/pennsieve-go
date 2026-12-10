@@ -2,15 +2,27 @@ package pennsieve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/ps_package"
 	"log"
 	"net/http"
+	"net/url"
+
+	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/viewerassets"
 )
 
 type PackageService interface {
 	GetPresignedUrl(ctx context.Context, packageId string, short bool) (*ps_package.GetPresignedUrlResponse, error)
 	GetPackageSources(ctx context.Context, packageId string) (*ps_package.GetPackageSourcesResponse, error)
+	// GetViewerAssets lists the viewer assets linked to a package, with
+	// CloudFront signing for reading them. Both ids are required.
+	GetViewerAssets(ctx context.Context, datasetId string,
+		packageId string) (*viewerassets.ListViewerAssetsResponse, error)
+	// GetViewerAsset returns one viewer asset and fresh CloudFront signing.
+	// Both ids are required.
+	GetViewerAsset(ctx context.Context, datasetId string,
+		assetId string) (*viewerassets.GetViewerAssetResponse, error)
 	SetBaseUrl(url string, url2 string)
 }
 
@@ -93,4 +105,64 @@ func (p *packageService) GetPresignedUrl(ctx context.Context, packageId string, 
 		Files: resultFileInfo,
 	}, nil
 
+}
+
+// GetViewerAssets lists the viewer assets linked to a package. The service
+// would otherwise list the dataset assets that have no package link, so an
+// empty datasetId or packageId is an error and sends no request.
+func (p *packageService) GetViewerAssets(ctx context.Context, datasetId string,
+	packageId string) (*viewerassets.ListViewerAssetsResponse, error) {
+	if datasetId == "" || packageId == "" {
+		return nil, errors.New("datasetId and packageId are required")
+	}
+
+	query := url.Values{}
+	query.Set("dataset_id", datasetId)
+	query.Set("package_id", packageId)
+	req, err := http.NewRequest("GET",
+		fmt.Sprintf("%s/packages/assets?%s",
+			p.baseUrl2, query.Encode()), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if ctx == nil {
+		ctx = req.Context()
+	}
+
+	res := viewerassets.ListViewerAssetsResponse{}
+	if err := p.client.sendRequest(ctx, req, &res); err != nil {
+		return nil, err
+	}
+
+	return &res, nil
+}
+
+// GetViewerAsset returns one viewer asset, with fresh CloudFront signing. An
+// empty datasetId or assetId is an error and sends no request.
+func (p *packageService) GetViewerAsset(ctx context.Context, datasetId string,
+	assetId string) (*viewerassets.GetViewerAssetResponse, error) {
+	if datasetId == "" || assetId == "" {
+		return nil, errors.New("datasetId and assetId are required")
+	}
+
+	query := url.Values{}
+	query.Set("dataset_id", datasetId)
+	req, err := http.NewRequest("GET",
+		fmt.Sprintf("%s/packages/assets/%s?%s", p.baseUrl2,
+			url.PathEscape(assetId), query.Encode()), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if ctx == nil {
+		ctx = req.Context()
+	}
+
+	res := viewerassets.GetViewerAssetResponse{}
+	if err := p.client.sendRequest(ctx, req, &res); err != nil {
+		return nil, err
+	}
+
+	return &res, nil
 }
