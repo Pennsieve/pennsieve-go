@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/download"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/ps_package"
 	"net/http"
 	"testing"
@@ -23,7 +24,8 @@ func (s *PackageServiceTestSuite) SetupTest() {
 	s.MockPennsieveServer = NewMockPennsieveServerDefault(s.T())
 	AWSEndpoints = AWSCognitoEndpoints{IdentityProviderEndpoint: s.IdProviderServer.URL}
 	client := NewClient(APIParams{
-		ApiHost: s.Server.URL,
+		ApiHost:  s.Server.URL,
+		ApiHost2: s.Server.URL,
 	})
 	s.TestService = client.Package
 }
@@ -34,56 +36,44 @@ func (s *PackageServiceTestSuite) TearDownTest() {
 	AWSEndpoints.Reset()
 }
 
-//TestGetPresignedUrl tests GET presigned url. This also invokes the GET Package Sources endpoint.
+// TestGetPresignedUrl tests that a package's links come from download-service,
+// for the package's dataset, page by page.
 func (s *PackageServiceTestSuite) TestGetPresignedUrl() {
 	expectedPackageId := "N:Package:1234"
-	expectedName := "Test Package"
-	expectedUrl := "https://1234"
-	expectedFileId := 123
-	expectedFileName := "File1.txt"
+	expectedDatasetId := "N:dataset:5678"
 
-	expectedPath := fmt.Sprintf("/packages/%s/sources-paged", expectedPackageId)
-	s.Mux.HandleFunc(expectedPath, func(writer http.ResponseWriter, request *http.Request) {
+	s.Mux.HandleFunc(fmt.Sprintf("/packages/%s", expectedPackageId), func(writer http.ResponseWriter, request *http.Request) {
 		s.Equalf("GET", request.Method, "expected method GET, got: %q", request.Method)
-		packageResponse := ps_package.GetPackageSourcesResponse{
-			Limit:  0,
-			Offset: 0,
-			Results: []ps_package.Result{
-				{
-					Content: ps_package.Content{
-						PackageID: "1234",
-						Name:      expectedName,
-						Filename:  expectedFileName,
-						S3Bucket:  "s3://testBucket",
-						S3Key:     "s3://testBucket/testFile",
-						ID:        int64(expectedFileId),
-					},
-				},
-			},
-			TotalCount: 0,
-		}
-		body, err := json.Marshal(packageResponse)
-		if s.NoError(err) {
-			_, err := writer.Write(body)
-			s.NoError(err)
-		}
+		_, err := writer.Write([]byte(fmt.Sprintf(`{"content":{"id":%q,"datasetNodeId":%q}}`, expectedPackageId, expectedDatasetId)))
+		s.NoError(err)
 	})
 
-	expectedPath2 := fmt.Sprintf("/packages/%s/files/%d", expectedPackageId, expectedFileId)
-	s.Mux.HandleFunc(expectedPath2, func(writer http.ResponseWriter, request *http.Request) {
-		s.Equalf("GET", request.Method, "expected method GET, got: %q", request.Method)
-		packageResponse := ps_package.GetPresignedUrlDTO{URL: expectedUrl}
-		body, err := json.Marshal(packageResponse)
-		if s.NoError(err) {
-			_, err := writer.Write(body)
-			s.NoError(err)
+	pages := 0
+	s.Mux.HandleFunc("/downloads/manifests", func(writer http.ResponseWriter, request *http.Request) {
+		s.Equalf("POST", request.Method, "expected method POST, got: %q", request.Method)
+		s.Equal(expectedDatasetId, request.URL.Query().Get("dataset_id"))
+		var body download.ManifestRequest
+		s.NoError(json.NewDecoder(request.Body).Decode(&body))
+		s.Equal([]string{expectedPackageId}, body.NodeIds)
+
+		page := download.ManifestPage{
+			Data: []download.ManifestFile{{FileName: "File1.txt", URL: "https://1"}},
+			Next: "page2",
 		}
+		if body.Cursor == "page2" {
+			page = download.ManifestPage{Data: []download.ManifestFile{{FileName: "File2.txt", URL: "https://2"}}}
+		}
+		pages++
+		s.NoError(json.NewEncoder(writer).Encode(page))
 	})
 
 	getPackageResp, err := s.TestService.GetPresignedUrl(context.Background(), expectedPackageId, false)
 	if s.NoError(err) {
-		s.Equal(expectedFileName, getPackageResp.Files[0].Name, "unexpected name")
-		s.Equal(expectedUrl, getPackageResp.Files[0].URL, "unexpected url")
+		s.Equal(2, pages)
+		s.Equal([]ps_package.PresignedFileInfo{
+			{URL: "https://1", Name: "File1.txt"},
+			{URL: "https://2", Name: "File2.txt"},
+		}, getPackageResp.Files)
 	}
 }
 
