@@ -43,6 +43,17 @@ type GetPresignedUrlResponse struct {
 }
 
 // GetPresignedUrlDTO is returned by the pennsieve API for get presigned URL for sourceFile
+//
+// Deprecated: pennsieve-api no longer signs source files; GetPresignedUrl
+// gets its links from download-service.
 type GetPresignedUrlDTO struct {
 	URL string `json:"url"`
+}
+
+// GetPackageResponse is the part of pennsieve-api's GET /packages/{id} that
+// GetPresignedUrl reads: the package's dataset.
+type GetPackageResponse struct {
+	Content struct {
+		DatasetNodeId string `json:"datasetNodeId"`
+	} `json:"content"`
 }
