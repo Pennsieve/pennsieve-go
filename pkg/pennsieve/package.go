@@ -3,6 +3,7 @@ package pennsieve
 import (
 	"context"
 	"fmt"
+	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/download"
 	"github.com/pennsieve/pennsieve-go/pkg/pennsieve/models/ps_package"
 	"log"
 	"net/http"
@@ -56,37 +57,40 @@ func (p *packageService) GetPackageSources(ctx context.Context, packageId string
 	return &res, nil
 }
 
-// GetPresignedUrl returns a pre-signed URL for a file in a package.
+// GetPresignedUrl returns pre-signed URLs for the files of a package. The
+// links come from download-service, which counts them against the user's
+// and workspace's download limits; short is ignored.
 func (p *packageService) GetPresignedUrl(ctx context.Context, packageId string, short bool) (*ps_package.GetPresignedUrlResponse, error) {
 
-	// --- Get Sources for Package ---
-	sources, err := p.GetPackageSources(ctx, packageId)
+	// --- Get the package's dataset ---
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/packages/%s", p.baseUrl, packageId), nil)
 	if err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = req.Context()
+	}
+	pkg := ps_package.GetPackageResponse{}
+	if err := p.client.sendRequest(ctx, req, &pkg); err != nil {
 		log.Println("Error getting presigned url for package:", err)
 		return nil, err
 	}
+	if pkg.Content.DatasetNodeId == "" {
+		return nil, fmt.Errorf("package %s has no dataset", packageId)
+	}
 
-	// --- Get Presigned URL for sources ---
+	// --- Get Presigned URLs from download-service ---
 	var resultFileInfo []ps_package.PresignedFileInfo
-	for i, _ := range sources.Results {
-		fileId := sources.Results[i].Content.ID
-		req, err := http.NewRequest("GET",
-			fmt.Sprintf("%s/packages/%s/files/%d?short=%t", p.baseUrl, packageId, fileId, short), nil)
-		if err != nil {
-			return nil, err
+	downloads := NewDownloadService(p.client, p.baseUrl2)
+	manifestReq := download.ManifestRequest{NodeIds: []string{packageId}}
+	err = downloads.WalkManifest(ctx, pkg.Content.DatasetNodeId, manifestReq, func(page *download.ManifestPage) error {
+		for _, f := range page.Data {
+			resultFileInfo = append(resultFileInfo, ps_package.PresignedFileInfo{URL: f.URL, Name: f.FileName})
 		}
-
-		res := ps_package.GetPresignedUrlDTO{}
-		if err := p.client.sendRequest(ctx, req, &res); err != nil {
-			return nil, err
-		}
-
-		fileInfo := ps_package.PresignedFileInfo{
-			URL:  res.URL,
-			Name: sources.Results[i].Content.Filename,
-		}
-
-		resultFileInfo = append(resultFileInfo, fileInfo)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return &ps_package.GetPresignedUrlResponse{
