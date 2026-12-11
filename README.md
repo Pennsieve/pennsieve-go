@@ -86,7 +86,9 @@ The client can be configured using:
 
 ### Data Management
 - **Datasets**: Create, list, update, and delete datasets
-- **Packages**: Manage data packages within datasets
+- **Packages**: Manage data packages within datasets, and read their
+  viewer assets (`GetViewerAssets`, `GetViewerAsset`) with CloudFront
+  signing
 - **Files**: Upload, download, and manage files
 - **Manifests**: Handle workspace manifest operations
 
@@ -128,7 +130,8 @@ pennsieve-go/
 │       │   ├── organization/
 │       │   ├── ps_package/
 │       │   ├── timeseries/
-│       │   └── user/
+│       │   ├── user/
+│       │   └── viewerassets/
 │       ├── account.go        # Account management
 │       ├── authentication.go # Authentication logic
 │       ├── client.go         # Main client implementation
