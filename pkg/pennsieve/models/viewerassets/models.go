@@ -9,6 +9,8 @@ import "encoding/json"
 const (
 	// AssetTypeTimeseriesZarr is the asset_type of a timeseries zarr.
 	AssetTypeTimeseriesZarr = "timeseries-zarr"
+	// StatusCreated is the status of an asset that is still being uploaded.
+	StatusCreated = "created"
 	// StatusReady is the status of an asset whose upload has finished.
 	StatusReady = "ready"
 )
